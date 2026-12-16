@@ -40,24 +40,10 @@ def insert_image_after_paragraph(doc: Document, target_paragraph, image_path: st
     new_p.append(pPr)
     target_paragraph._p.addnext(new_p)
 
-    # Insertar la imagen usando un enfoque más directo
-    from docx.oxml import parse_xml
-    from docx.shared import Emu
-    from PIL import Image
-
-    img = Image.open(image_path)
-    img_w, img_h = img.size
-    img.close()
-
-    # Calcular dimensiones manteniendo proporción
-    target_width = Cm(width_cm)
-    ratio = img_h / img_w
-    target_height = int(target_width * ratio)
-
-    # Usar el mecanismo estándar de python-docx
-    # Necesitamos crear un párrafo real del documento
+    # Envolver el nuevo <w:p> en un Paragraph para usar add_picture
+    # (python-docx mantiene la proporción al dar solo el ancho).
     from docx.text.paragraph import Paragraph
-    para = Paragraph(new_p, doc)
+    para = Paragraph(new_p, target_paragraph._parent)
 
     run = para.add_run()
     run.add_picture(image_path, width=Cm(width_cm))

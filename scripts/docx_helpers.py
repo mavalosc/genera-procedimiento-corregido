@@ -123,6 +123,297 @@ def add_paragraph_with_placeholders(doc_or_parent, text: str, style: str = None,
 
 
 # ============================================================
+# TEXTO NUEVO O MODIFICADO (AZUL) CON REFERENCIA [OBS-NN]
+# ============================================================
+
+COLOR_CAMBIO = RGBColor(0x1F, 0x4E, 0xB4)
+
+
+def add_added_text(paragraph, text: str, obs: str = None, bold: bool = False,
+                   font_size: int = None):
+    """
+    Agrega texto nuevo o modificado en azul. Si se indica obs (ej. "OBS-19" o
+    "OBS-19, OBS-21"), agrega al final la referencia [OBS-NN] en azul.
+    Las partes [FALTA INFORMACIÓN] quedan resaltadas en amarillo.
+    """
+    parts = text.split(FALTA_INFO)
+    for i, part in enumerate(parts):
+        if part:
+            run = paragraph.add_run(part)
+            run.font.color.rgb = COLOR_CAMBIO
+            run.bold = bold
+            if font_size:
+                run.font.size = Pt(font_size)
+        if i < len(parts) - 1:
+            add_run_highlighted(paragraph, FALTA_INFO, bold=bold, font_size=font_size)
+    if obs:
+        run = paragraph.add_run(f" [{obs}]")
+        run.font.color.rgb = COLOR_CAMBIO
+        run.bold = True
+        if font_size:
+            run.font.size = Pt(font_size)
+    return paragraph
+
+
+def add_added_paragraph(doc_or_parent, text: str, obs: str = None,
+                        style: str = None):
+    """Párrafo completo nuevo o modificado, en azul, con referencia [OBS-NN]."""
+    p = doc_or_parent.add_paragraph(style=style)
+    add_added_text(p, text, obs=obs)
+    return p
+
+
+# ============================================================
+# ENCABEZADO DE PROPUESTA
+# ============================================================
+
+PROPUESTA = "PROPUESTA DEL MANDANTE — NO VÁLIDO PARA EJECUTAR"
+
+
+def add_proposal_header(doc):
+    """
+    Agrega la marca de propuesta como PRIMERA línea del encabezado de cada
+    sección, sin borrar ni modificar el encabezado existente (logo, tabla,
+    código, revisión, página). Idempotente: no la duplica.
+    """
+    for section in doc.sections:
+        for header in (section.header, section.first_page_header):
+            if header.is_linked_to_previous and section is not doc.sections[0]:
+                continue
+            if any(PROPUESTA in p.text for p in header.paragraphs):
+                continue
+            new_p = OxmlElement("w:p")
+            body = header._element
+            body.insert(0, new_p)
+            from docx.text.paragraph import Paragraph
+            p = Paragraph(new_p, header)
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            run = p.add_run(PROPUESTA)
+            run.bold = True
+            run.font.size = Pt(8)
+            run.font.color.rgb = RGBColor(0xC0, 0x00, 0x00)
+
+
+# ============================================================
+# FORMATO TOMADO DEL ORIGINAL
+# ============================================================
+
+def setup_document_from_layout(layout: dict, margin_top: float = 2.5,
+                               margin_bottom: float = 2.0) -> Document:
+    """
+    Crea un Document con el tamaño, orientación, márgenes laterales y fuente
+    del original, según layout.json de extract_pdf.py. Usar solo cuando NO
+    existe el .docx original del contratista.
+    """
+    font = layout.get("fuente_cuerpo") or "Calibri"
+    # Los PDF suelen nombrar la fuente con sufijos (ej. "Arial-BoldMT", "ABCDEF+Calibri")
+    font = re.sub(r"^[A-Z]{6}\+", "", font)
+    font = re.split(r"[-,]", font)[0]
+    font = re.sub(r"(MT|PS)$", "", font) or "Calibri"
+    doc = setup_document(
+        font_name=font,
+        font_size=int(layout.get("tamano_cuerpo_pt") or 11),
+        margin_top=margin_top,
+        margin_bottom=margin_bottom,
+        margin_left=layout.get("margen_izquierdo_cm_aprox") or 2.0,
+        margin_right=layout.get("margen_derecho_cm_aprox") or 2.0,
+    )
+    size = layout.get("page_size_cm")
+    section = doc.sections[0]
+    if size:
+        corto, largo = sorted(size)
+        if layout.get("orientation_predominante") == "horizontal":
+            section.orientation = WD_ORIENT.LANDSCAPE
+            section.page_width, section.page_height = Cm(largo), Cm(corto)
+        else:
+            section.page_width, section.page_height = Cm(corto), Cm(largo)
+    return doc
+
+
+def add_landscape_section(doc):
+    """Inicia una sección horizontal (ej. para el ARO) que conserva encabezado y pie."""
+    from docx.enum.section import WD_SECTION
+    prev = doc.sections[-1]
+    sec = doc.add_section(WD_SECTION.NEW_PAGE)
+    sec.orientation = WD_ORIENT.LANDSCAPE
+    sec.page_width, sec.page_height = max(prev.page_width, prev.page_height), \
+        min(prev.page_width, prev.page_height)
+    return sec
+
+
+def add_portrait_section(doc):
+    """Vuelve a orientación vertical después de una sección horizontal."""
+    from docx.enum.section import WD_SECTION
+    prev = doc.sections[-1]
+    sec = doc.add_section(WD_SECTION.NEW_PAGE)
+    sec.orientation = WD_ORIENT.PORTRAIT
+    sec.page_width, sec.page_height = min(prev.page_width, prev.page_height), \
+        max(prev.page_width, prev.page_height)
+    return sec
+
+
+def _add_field(paragraph, instr: str, font_size: int = None,
+               bold: bool = False, font_name: str = None):
+    """Inserta un campo de Word (PAGE, NUMPAGES) en el párrafo."""
+    run = paragraph.add_run()
+    run.bold = bold
+    if font_size:
+        run.font.size = Pt(font_size)
+    if font_name:
+        run.font.name = font_name
+    for tag, attr in (("w:fldChar", "begin"), ("w:instrText", instr),
+                      ("w:fldChar", "separate"), ("w:t", "1"),
+                      ("w:fldChar", "end")):
+        el = OxmlElement(tag)
+        if tag == "w:fldChar":
+            el.set(qn("w:fldCharType"), attr)
+        else:
+            el.set(qn("xml:space"), "preserve")
+            el.text = f" {attr} " if tag == "w:instrText" else attr
+        run._r.append(el)
+
+
+def add_header_footer(doc, logo_path: str = None, titulo: str = "",
+                      codigo: str = "", revision: str = "", fecha: str = "",
+                      footer_text: str = "", font_size: int = 8,
+                      orden: tuple = ("datos", "titulo", "logo"),
+                      pagina_en: str = "logo",
+                      col_widths_cm: tuple = (4.5, 8, 4.5),
+                      font_name: str = "Arial"):
+    """
+    Reconstruye el encabezado del original como tabla de 3 columnas y el pie,
+    en todas las secciones. Usar solo cuando NO existe el .docx original.
+
+    orden: posición de las columnas, combinando "datos" (código, fecha,
+      revisión, una fila cada uno), "titulo" y "logo". Copiar el orden que se
+      ve en la página 2 o 3 del PDF.
+    pagina_en: columna donde va "PÁGINA X DE Y" ("datos" o "logo").
+    """
+    import os
+    section = doc.sections[0]
+    header = section.header
+    header.is_linked_to_previous = False
+    for p in list(header.paragraphs):
+        p._element.getparent().remove(p._element)
+
+    usable = section.page_width - section.left_margin - section.right_margin
+    table = header.add_table(rows=3, cols=3, width=usable)
+    set_table_borders(table)
+    for row in table.rows:
+        for c, w in zip(row.cells, col_widths_cm):
+            c.width = Cm(w)
+            c.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+
+    def runf(p, text, bold=True, size=font_size):
+        r = p.add_run(text)
+        r.bold = bold
+        r.font.size = Pt(size)
+        r.font.name = font_name
+        return r
+
+    def put_page(p):
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        runf(p, "PÁGINA ")
+        _add_field(p, "PAGE", font_size, True, font_name)
+        runf(p, " DE ")
+        _add_field(p, "NUMPAGES", font_size, True, font_name)
+
+    for col, kind in enumerate(orden):
+        cells = [table.cell(r, col) for r in range(3)]
+        if kind == "datos":
+            filas = [codigo, f"FECHA: {fecha}" if fecha else "FECHA: " + FALTA_INFO,
+                     f"REV.: {revision}"]
+            for c, texto in zip(cells, filas):
+                p = c.paragraphs[0]
+                if FALTA_INFO in texto:
+                    runf(p, texto.replace(FALTA_INFO, ""))
+                    add_run_highlighted(p, FALTA_INFO, bold=True, font_size=font_size)
+                else:
+                    runf(p, texto)
+            if pagina_en == "datos":
+                put_page(cells[2].add_paragraph())
+        elif kind == "titulo":
+            m = cells[0].merge(cells[2])
+            p = m.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            runf(p, titulo, size=font_size + 2)
+        elif kind == "logo":
+            if pagina_en == "logo":
+                m = cells[0].merge(cells[1])
+                put_page(cells[2].paragraphs[0])
+            else:
+                m = cells[0].merge(cells[2])
+            p = m.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            if logo_path and os.path.exists(logo_path):
+                p.add_run().add_picture(logo_path, width=Cm(col_widths_cm[col] - 0.8))
+            else:
+                add_run_highlighted(p, "[LOGO: " + FALTA_INFO + "]", font_size=font_size)
+
+    footer = section.footer
+    footer.is_linked_to_previous = False
+    fp = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
+    fp.text = ""
+    fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    if footer_text:
+        add_text_with_placeholders(fp, footer_text, font_size=font_size)
+
+    # Las demás secciones heredan encabezado y pie
+    for sec in doc.sections[1:]:
+        sec.header.is_linked_to_previous = True
+        sec.footer.is_linked_to_previous = True
+
+
+# ============================================================
+# EDICIÓN DEL .DOCX ORIGINAL (método preferido)
+# ============================================================
+
+def iter_all_paragraphs(doc):
+    """Todos los párrafos: cuerpo, tablas (anidadas), encabezados y pies."""
+    def from_container(container):
+        for p in container.paragraphs:
+            yield p
+        for t in container.tables:
+            for row in t.rows:
+                for cell in row.cells:
+                    yield from from_container(cell)
+    yield from from_container(doc)
+    for sec in doc.sections:
+        for part in (sec.header, sec.footer, sec.first_page_header,
+                     sec.first_page_footer, sec.even_page_header,
+                     sec.even_page_footer):
+            if not part.is_linked_to_previous:
+                yield from from_container(part)
+
+
+def replace_text_everywhere(doc, old: str, new: str) -> int:
+    """
+    Reemplaza texto en todo el documento (cuerpo, tablas, encabezados y pies)
+    conservando el formato del primer run afectado. Útil para actualizar la
+    revisión ("Rev. B" → "Rev. C") en el .docx original. Retorna cuántos
+    párrafos cambió.
+    """
+    changed = 0
+    for p in iter_all_paragraphs(doc):
+        if old not in p.text:
+            continue
+        # Caso simple: el texto está dentro de un solo run
+        done = False
+        for run in p.runs:
+            if old in run.text:
+                run.text = run.text.replace(old, new)
+                done = True
+        if not done and p.runs:
+            # El texto está repartido en varios runs: juntar en el primero
+            full = p.text.replace(old, new)
+            for run in p.runs[1:]:
+                run.text = ""
+            p.runs[0].text = full
+        changed += 1
+    return changed
+
+
+# ============================================================
 # TABLAS
 # ============================================================
 
@@ -311,13 +602,16 @@ def add_caratula(doc, logo_contratista: str = None, logo_mandante: str = None,
 # CONTROL DE CAMBIOS
 # ============================================================
 
-def add_control_de_cambios(doc, revisiones: list, obs_description: str = ""):
+def add_control_de_cambios(doc, revisiones: list, numero_seccion: str = "",
+                           titulo: str = "Control de Cambios"):
     """
     Agrega la tabla de control de cambios.
 
     revisiones: lista de dicts con keys: rev, fecha, autor, descripcion, aprobador
+    numero_seccion: número que tiene la sección en el original (ej. "12").
     """
-    doc.add_heading("12. Control de Cambios", level=1)
+    doc.add_heading(f"{numero_seccion}. {titulo}" if numero_seccion else titulo,
+                    level=1)
 
     headers = ["Rev.", "Fecha", "Autor", "Descripción del cambio", "Aprobador"]
     rows = []
@@ -338,9 +632,12 @@ def add_control_de_cambios(doc, revisiones: list, obs_description: str = ""):
 # SECCIONES ESTÁNDAR FINALES
 # ============================================================
 
-def add_recepcion(doc, titulo_procedimiento: str = "", max_personas: int = 15):
+def add_recepcion(doc, titulo_procedimiento: str = "", max_personas: int = 15,
+                  numero_seccion: str = ""):
     """Agrega la sección de Recepción del Procedimiento con tabla de firmas."""
-    doc.add_heading("13. Recepción del Procedimiento", level=1)
+    titulo = "Recepción del Procedimiento"
+    doc.add_heading(f"{numero_seccion}. {titulo}" if numero_seccion else titulo,
+                    level=1)
     p = doc.add_paragraph()
     add_text_with_placeholders(
         p,
@@ -355,13 +652,17 @@ def add_recepcion(doc, titulo_procedimiento: str = "", max_personas: int = 15):
                  col_widths=[1, 4, 2.5, 3, 3, 2], font_size=9)
 
 
-def add_evaluacion(doc, preguntas: list = None):
+def add_evaluacion(doc, preguntas: list = None, numero_seccion: str = ""):
     """
     Agrega la sección de Evaluación del Procedimiento.
 
     preguntas: lista de strings. Si no se dan, se ponen preguntas genéricas.
+    Las preguntas deben reflejar los controles críticos del procedimiento
+    corregido; las genéricas son solo un punto de partida.
     """
-    doc.add_heading("14. Evaluación del Procedimiento", level=1)
+    titulo = "Evaluación del Procedimiento"
+    doc.add_heading(f"{numero_seccion}. {titulo}" if numero_seccion else titulo,
+                    level=1)
     p = doc.add_paragraph()
     p.add_run(
         "Responda las siguientes preguntas para verificar la comprensión del procedimiento."
@@ -422,11 +723,62 @@ def add_image_with_caption(doc, image_path: str, caption: str = "",
         run.font.size = Pt(9)
 
 
-def next_revision(current: str) -> str:
-    """Calcula la siguiente revisión (B→C, C→D, etc.)."""
-    if not current:
+def next_revision(current: str, aprobado: bool = False) -> str:
+    """
+    Calcula la revisión siguiente según la nomenclatura de control documental:
+      A (interna) → B (revisión del cliente) → C, D… (tras rechazo con
+      comentarios) → 0 (apto para su uso, tras aprobación o aprobación con
+      comentarios) → 1, 2, 3… (revisión anual o cambio de método o controles).
+
+    current: revisión actual ("B", "Rev. C", "0", "Rev 2"...).
+    aprobado: True si el cliente aprobó o aprobó con comentarios una revisión
+              con letra (entonces pasa a 0).
+    """
+    if not current or not current.strip():
         return "A"
-    last_char = current.strip().upper()[-1]
-    if last_char.isalpha() and last_char < "Z":
-        return chr(ord(last_char) + 1)
-    return current + ".1"
+    rev = re.sub(r"(?i)^\s*rev\.?\s*", "", current).strip().upper()
+    if rev.isdigit():
+        return str(int(rev) + 1)
+    if len(rev) == 1 and rev.isalpha():
+        if aprobado:
+            return "0"
+        if rev == "Z":
+            raise ValueError("No hay letra después de Z: revisar la secuencia")
+        return chr(ord(rev) + 1)
+    raise ValueError(f"Revisión no reconocida: {current!r}")
+
+
+# ============================================================
+# ANEXO DE TRAZABILIDAD
+# ============================================================
+
+ACCIONES_TRAZABILIDAD = ("Incorporada", "Incorporada parcialmente",
+                         "Falta información", "No aplica")
+
+
+def add_trazabilidad(doc, filas: list, titulo: str = "Anexo: Trazabilidad de observaciones"):
+    """
+    Agrega el anexo de trazabilidad OBS → sección → acción.
+
+    filas: lista de dicts con keys: obs, seccion, accion, detalle.
+           accion debe ser una de ACCIONES_TRAZABILIDAD.
+    """
+    for f in filas:
+        if f.get("accion") not in ACCIONES_TRAZABILIDAD:
+            raise ValueError(f"Acción no válida en {f.get('obs')}: {f.get('accion')!r}")
+    doc.add_page_break()
+    doc.add_heading(titulo, level=1)
+    doc.add_paragraph(
+        "Cada observación del mandante y dónde se atendió en esta propuesta. "
+        "El texto en azul es nuevo o modificado; lo resaltado en amarillo lo "
+        "debe completar el contratista."
+    )
+    rows = []
+    for f in filas:
+        detalle = f.get("detalle", "")
+        if f["accion"] in ("Falta información", "Incorporada parcialmente") \
+                and FALTA_INFO not in detalle:
+            detalle = f"{FALTA_INFO} {detalle}".strip()
+        rows.append([f["obs"], f.get("seccion", ""), f["accion"], detalle])
+    create_table(doc, headers=["OBS", "Sección", "Acción", "Detalle"],
+                 rows=rows, col_widths=[1.8, 4, 3, 8.2], font_size=9)
