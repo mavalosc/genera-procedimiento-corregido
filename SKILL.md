@@ -1,6 +1,6 @@
 ---
 name: genera-procedimiento-corregido
-description: "Genera una propuesta corregida (.docx) de un procedimiento de trabajo, respetando el formato, encabezado y pie del original (edita el Word del contratista si existe, o lo reproduce desde el PDF), y del informe de revisión de /revision-procedimientos: incorpora cada observación OBS-NN, marca en amarillo [FALTA INFORMACIÓN] lo que el contratista debe completar, deja trazabilidad OBS → sección y propone la revisión siguiente. Usar cuando el usuario pida 'genera el procedimiento corregido', 'genera el documento con las correcciones', 'genera la Rev. C' o similar, después de una revisión."
+description: "Genera una propuesta corregida (.docx) de un procedimiento de trabajo a partir del original y del informe de /revision-procedimientos, respetando el formato, encabezado y pie del original (edita el Word del contratista si existe, o lo reproduce desde el PDF): incorpora cada observación OBS-NN, marca en amarillo [FALTA INFORMACIÓN] lo que el contratista debe completar, deja trazabilidad OBS → sección y propone la revisión siguiente. Usar cuando el usuario pida 'genera el procedimiento corregido', 'genera el documento con las correcciones', 'genera la Rev. C' o similar, después de una revisión."
 license: MIT
 ---
 
