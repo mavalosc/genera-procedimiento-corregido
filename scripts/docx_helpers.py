@@ -418,10 +418,13 @@ def replace_text_everywhere(doc, old: str, new: str) -> int:
 # ============================================================
 
 def create_table(doc, headers: list, rows: list, col_widths: list = None,
-                 header_color: str = "1F497D", font_size: int = 9,
-                 autofit: bool = True) -> "Table":
+                 header_color: str = "D9D9D9", font_size: int = 9,
+                 autofit: bool = True, font_name: str = None,
+                 header_font_color: RGBColor = None) -> "Table":
     """
-    Crea una tabla con encabezado coloreado y bordes.
+    Crea una tabla con encabezado sombreado y bordes. Por omisión usa la
+    fuente del estilo Normal y encabezado gris con texto negro; ajustar
+    header_color y font_name para que coincida con las tablas del original.
 
     headers: lista de strings para la fila de encabezado.
     rows: lista de listas de strings (cada sublista es una fila).
@@ -444,8 +447,10 @@ def create_table(doc, headers: list, rows: list, col_widths: list = None,
         run = p.add_run(header_text)
         run.bold = True
         run.font.size = Pt(font_size)
-        run.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
-        run.font.name = "Calibri"
+        if header_font_color is not None:
+            run.font.color.rgb = header_font_color
+        if font_name:
+            run.font.name = font_name
         set_cell_shading(cell, header_color)
         cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
 
@@ -464,13 +469,20 @@ def create_table(doc, headers: list, rows: list, col_widths: list = None,
             else:
                 run = p.add_run(str(cell_text))
                 run.font.size = Pt(font_size)
-                run.font.name = "Calibri"
+                if font_name:
+                    run.font.name = font_name
 
-    # Anchos de columna
+    # Anchos de columna (Word respeta el ancho de la grilla, no solo el de la celda)
     if col_widths:
+        table.autofit = False
+        grid = table._tbl.tblGrid
         for i, width in enumerate(col_widths):
+            if i < len(grid.gridCol_lst):
+                grid.gridCol_lst[i].w = Cm(width)
             for row in table.rows:
                 row.cells[i].width = Cm(width)
+    elif not autofit:
+        table.autofit = False
 
     return table
 
@@ -508,6 +520,64 @@ def add_cell_with_placeholders(cell, text: str, font_size: int = 9,
     p = cell.paragraphs[0]
     add_text_with_placeholders(p, text, bold=bold, font_size=font_size)
 
+
+
+# ============================================================
+# VALORACIÓN DEL RIESGO (tabla aparte, bajo el ARO original)
+# ============================================================
+
+COLUMNAS_VALORACION = ["Etapa", "P", "C", "RP", "Jerarquía de controles",
+                       "Controles críticos (verificador y frecuencia)", "RR"]
+
+
+def add_valoracion_riesgo(doc, etapas: list, obs: str, after_table=None,
+                          titulo: str = "Valoración del riesgo",
+                          header_color: str = "D9D9D9", font_size: int = 9,
+                          col_widths: list = (3.6, 2.0, 2.0, 2.0, 2.6, 3.4, 2.0)):
+    """
+    Agrega, DEBAJO del ARO original y sin modificarlo, una tabla aparte con la
+    valoración del riesgo que pidió el informe: P (probabilidad), C
+    (consecuencia), RP (riesgo puro), jerarquía de controles, controles
+    críticos y RR (riesgo residual). Una fila por etapa del ARO original.
+
+    etapas: nombres de las etapas, tal como están en el ARO ("1. Planificación…").
+    obs: observación que lo pide ("OBS-17").
+    after_table: la tabla ARO del documento (método A). Si se da, el título,
+      una nota y la tabla se insertan justo después de ella, con su mismo
+      estilo de tabla; si no, se agregan al final del documento.
+
+    El título y la nota van en azul con [OBS-NN]; las celdas de valoración, en
+    amarillo con [FALTA INFORMACIÓN]: el contratista las completa con su
+    propia escala. El mandante no asigna estos valores.
+    """
+    from docx.text.paragraph import Paragraph
+    p_tit = doc.add_paragraph()
+    p_tit.paragraph_format.space_before = Pt(12)
+    add_added_text(p_tit, titulo, obs=obs, bold=True)
+    p_nota = doc.add_paragraph()
+    add_added_text(p_nota, "Completar con la matriz de valoración del contratista "
+                   "(escala de P y C, cálculo de RP y RR). Por cada etapa del "
+                   "ARO: valoración antes y después de los controles, tipo de "
+                   "control según la jerarquía (eliminación, sustitución, "
+                   "ingeniería, administrativo, EPP) y controles críticos con "
+                   "verificador y frecuencia.", obs=obs, font_size=font_size)
+    filas = [[e] + [FALTA_INFO] * (len(COLUMNAS_VALORACION) - 1) for e in etapas]
+    table = create_table(doc, COLUMNAS_VALORACION, filas, col_widths=list(col_widths),
+                         header_color=header_color, font_size=font_size)
+    # Encabezados en azul: son columnas nuevas propuestas
+    for cell in table.rows[0].cells:
+        for r in cell.paragraphs[0].runs:
+            r.font.color.rgb = COLOR_CAMBIO
+    if after_table is not None:
+        import copy
+        style = after_table._tbl.tblPr.find(qn("w:tblStyle"))
+        if style is not None:
+            table._tbl.tblPr.insert(0, copy.deepcopy(style))
+        anchor = after_table._tbl
+        for el in (p_tit._p, p_nota._p, table._tbl):
+            anchor.addnext(el)
+            anchor = el
+    return table
 
 # ============================================================
 # CARÁTULA Y ENCABEZADOS

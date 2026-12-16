@@ -15,7 +15,7 @@ Triggers: `/genera-procedimiento-corregido`, "genera el procedimiento corregido"
 ## Requisitos
 
 1. **Procedimiento original.** Preferir el **Word (.docx) del contratista**: se edita una copia y se conservan estilos, encabezados, pies, numeración y tablas tal como están. Si solo existe el PDF (el mismo que se revisó), el formato se reproduce desde él (Paso 2). Preguntar siempre si hay un .docx antes de usar el PDF.
-2. **Informe de revisión** de `/revision-procedimientos` (v1.4 o posterior), en `.md`, con observaciones `OBS-NN`. Si no está el `.md`, sirve el resumen de comentarios `.txt` (sección 3.8 de esa skill), pero sin severidades.
+2. **Informe de revisión** de `/revision-procedimientos` (v1.4 o posterior), en `.md` (o su versión `.txt`), con observaciones `OBS-NN`.
 3. **No usar la nota interna** de la revisión: es solo para el mandante.
 4. Python 3 con `python-docx`, `pymupdf` y `Pillow` (`pip install python-docx pymupdf Pillow`).
 
@@ -111,7 +111,8 @@ from insert_images import insert_images_batch
    - Lo que el contratista debe completar, en **amarillo** con `[FALTA INFORMACIÓN]` y una indicación breve de qué falta (ej. `[FALTA INFORMACIÓN] Presión de prueba en psi confirmada por ingeniería`).
    - El texto original sin cambios queda en negro.
 4. **No inventar valores técnicos.** Presiones, tolerancias, tiempos, distancias, torques, códigos de documentos y normas solo se escriben si están en el original o en el informe. Si el informe pide definir un valor que nadie ha dado, va `[FALTA INFORMACIÓN]`. El mandante no fija parámetros de ingeniería en nombre del contratista.
-5. **ARO completo.** Todas las etapas del original con todas sus columnas (etapa, actividad, peligros, consecuencias, controles). Lo que pida el informe (valoración de riesgo, jerarquía de controles, controles críticos, energía cero, zona de exclusión) se agrega como columnas o filas nuevas, en azul; los valores que nadie definió van como `[FALTA INFORMACIÓN]`.
+5. **ARO original intacto.** La tabla ARO conserva exactamente sus columnas, etapas, formato y contenido; **no se le agregan columnas**. Lo que el informe pida dentro de una etapa existente (un control, energía cero, zona de exclusión) se agrega como texto azul con `[OBS-NN]` en la celda que corresponde.
+   - Si el informe pide **valorar el riesgo** (probabilidad P, consecuencia C, riesgo puro RP, jerarquía de controles, controles críticos, riesgo residual RR), se agrega **una tabla aparte justo debajo del ARO** con `add_valoracion_riesgo(doc, etapas, "OBS-NN", after_table=tabla_aro)`: título y nota en azul, una fila por etapa del ARO y todas las celdas en amarillo `[FALTA INFORMACIÓN]`. La valoración la hace el contratista con su propia escala; el mandante nunca pone esos números.
 6. **Medio ambiente completo:** todos los aspectos del original más los que agregue el informe.
 7. **Imágenes del original incluidas** con `insert_images.py` o `add_image_with_caption`.
 8. **Personas y organizaciones:**
@@ -161,7 +162,7 @@ En `<skill_dir>/scripts/`:
 | Script | Función |
 |---|---|
 | `extract_pdf.py` | Extrae texto por página, imágenes únicas con inventario y el formato del original (`layout.json`) |
-| `docx_helpers.py` | Formato desde `layout.json`, encabezado y pie con campos de página, secciones horizontales, reemplazo de revisión en todo el .docx, texto azul de cambios, `[FALTA INFORMACIÓN]` en amarillo, tablas, carátula, línea de propuesta, control de cambios, trazabilidad, revisión siguiente |
+| `docx_helpers.py` | Formato desde `layout.json`, encabezado y pie con campos de página, secciones horizontales, reemplazo de revisión en todo el .docx, texto azul de cambios, `[FALTA INFORMACIÓN]` en amarillo, tablas, carátula, línea de propuesta, valoración del riesgo bajo el ARO, control de cambios, trazabilidad, revisión siguiente |
 | `insert_images.py` | Inserta imágenes en un `.docx` después de un título |
 
 ## Relación con `/revision-procedimientos`
@@ -170,7 +171,7 @@ En `<skill_dir>/scripts/`:
 PDF original
     │
     ▼
-/revision-procedimientos ──► Informe (.md/.txt) + resumen de comentarios (.txt) + nota interna
+/revision-procedimientos ──► Informe (.md/.txt) + nota interna
     │
     ▼
 /genera-procedimiento-corregido ──► Propuesta corregida (.docx) con trazabilidad OBS
